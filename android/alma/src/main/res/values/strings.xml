@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="alma_error_title">Alma could not be loaded</string>
+    <string name="alma_error_message">Check your connection and try again.</string>
+    <string name="alma_retry">Try again</string>
+    <string name="alma_close">Close</string>
+</resources>

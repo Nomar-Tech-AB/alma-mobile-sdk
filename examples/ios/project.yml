@@ -1,0 +1,42 @@
+name: AlmaExample
+options:
+  bundleIdPrefix: se.nomar.alma
+  deploymentTarget:
+    iOS: "15.0"
+configFiles:
+  Debug: Base.xcconfig
+  Release: Base.xcconfig
+packages:
+  AlmaSDK:
+    path: ../..
+targets:
+  AlmaExample:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    dependencies:
+      - package: AlmaSDK
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: se.nomar.alma.example
+        SWIFT_VERSION: "5.9"
+        GENERATE_INFOPLIST_FILE: NO
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Alma Example
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        # Read by the example app; set in Config.xcconfig.
+        AlmaPublicId: $(ALMA_PUBLIC_ID)
+        AlmaAppKey: $(ALMA_APP_KEY)
+        AlmaBaseURL: $(ALMA_BASE_URL)
+        # Needed for the chat's file/photo upload. Without them iOS terminates the app
+        # when the user picks "Photo Library" or "Take Photo".
+        NSPhotoLibraryUsageDescription: Choose a photo to send to support.
+        NSCameraUsageDescription: Take a photo to send to support.
+        # Plain HTTP for the local mock server only.
+        NSAppTransportSecurity:
+          NSExceptionDomains:
+            localhost:
+              NSExceptionAllowsInsecureHTTPLoads: true

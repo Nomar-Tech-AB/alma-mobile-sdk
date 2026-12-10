@@ -1,0 +1,6 @@
+// Copy to Config.xcconfig (git-ignored) and fill in your own values.
+// The defaults point at the mock server in ../mock-server (port 3010).
+// In xcconfig files "//" starts a comment, hence "http:/$()/".
+ALMA_PUBLIC_ID = mock
+ALMA_APP_KEY = alma_app_mockmockmockmockmockmockmockmock
+ALMA_BASE_URL = http:/$()/localhost:3010
