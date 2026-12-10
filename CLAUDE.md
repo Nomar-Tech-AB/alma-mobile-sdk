@@ -1,17 +1,16 @@
 # CLAUDE.md
 
-Alma Mobile SDK: a full-screen Alma chat for iOS and Android apps. Plan and decisions
-in `docs/PLAN.md`; vault note `Projekt — Alma Mobile SDK` in `nomar-brain`.
+Alma Mobile SDK: a full-screen Alma chat for iOS and Android apps. The interface between
+the app page and the SDKs is `docs/CONTRACT.md`.
 
-- This repo may become **public** (decision M1). Never commit secrets, customer
-  names, internal URLs beyond the widget's public origin, or code from `alma`.
-- The SDK only hosts the webchat. Chat features belong in `alma/widget`, not here.
-  The server side (app page `/m/[publicId]`, app keys, session route) is in the
-  `alma` repo; its `STATUS.md` is the source of truth for the widget.
+- This repo is **public** (MIT). Never commit secrets, app keys, customer names,
+  internal URLs beyond the widget's public origin, or code from Alma's server side.
+- The SDK only hosts the webchat. Chat features belong in the webchat, not here.
 - iOS: Swift Package at the repo root (`Package.swift`, `Sources/AlmaSDK`), no
   third-party dependencies. Android: Kotlin library in `android/`, no third-party
-  dependencies beyond AndroidX.
-- Keep the public API small: `configure`, `setUser`, `clearUser`, `open`. Any new
-  public call is a decision for Gustav.
-- Todoist project: Alma Mobile SDK. Server tasks go in Nexus, section Widget.
-- Code, comments and docs in English; the customer-facing guide in Swedish and English.
+  dependencies beyond AndroidX. JitPack builds it with `jitpack.yml`.
+- Keep the public API small: `configure`, `setUser`, `clearUser`, `preload`, `open`.
+  New public calls need a decision from Nomar.
+- Release: bump the version in `Sources/AlmaSDK/AlmaConfiguration.swift` and
+  `android/alma/build.gradle.kts`, add a `CHANGELOG.md` entry, tag `X.Y.Z` (no `v`).
+- Code, comments and docs in English.

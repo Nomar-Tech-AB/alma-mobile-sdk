@@ -3,7 +3,7 @@ package se.nomar.alma.internal
 import se.nomar.alma.AlmaTheme
 
 internal const val DEFAULT_BASE_URL = "https://alma-widget.vercel.app"
-internal const val SDK_VERSION = "0.1.0"
+internal const val SDK_VERSION = "0.2.0"
 
 internal const val HEADER_APP_KEY = "X-Alma-App-Key"
 internal const val HEADER_VISITOR = "X-Alma-Visitor"

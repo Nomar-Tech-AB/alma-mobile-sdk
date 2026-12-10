@@ -24,7 +24,7 @@ android {
         minSdk = 24
         targetSdk = 36
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "0.2.0"
 
         buildConfigField("String", "ALMA_PUBLIC_ID", quoted(setting("alma.publicId", "demo")))
         buildConfigField("String", "ALMA_APP_KEY", quoted(setting("alma.appKey", "alma_app_mockmockmockmockmockmockmockmock")))

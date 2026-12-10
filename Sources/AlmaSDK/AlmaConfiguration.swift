@@ -1,7 +1,7 @@
 import Foundation
 
 enum AlmaSDKInfo {
-    static let version = "0.1.0"
+    static let version = "0.2.0"
 }
 
 /// Chat theme sent as the `theme` query parameter.
