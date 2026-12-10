@@ -12,5 +12,6 @@ class ExampleApp : Application() {
             appKey = BuildConfig.ALMA_APP_KEY,
             baseUrl = BuildConfig.ALMA_BASE_URL,
         )
+        Alma.preload(this)
     }
 }

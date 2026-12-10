@@ -37,14 +37,36 @@ public enum Alma {
         lock.lock()
         configuration = AlmaConfiguration(publicId: publicId, appKey: appKey, baseURL: baseURL)
         lock.unlock()
+        AlmaPreloader.discardFromAnyThread()
+    }
+
+    /// Starts loading the chat in the background so `open(from:)` shows it at once.
+    /// Call after `configure` (and `setUser`, if you use it), for example at app start or
+    /// when the screen that leads to support appears. Safe to call repeatedly.
+    ///
+    /// `open(from:)` uses the preloaded page when it is for the same configuration and
+    /// user and was started less than 10 minutes ago; otherwise it loads fresh.
+    /// `configure`, `setUser` and `clearUser` discard it, and so does a memory warning.
+    /// It costs one page load and some memory, and nothing is shown.
+    @MainActor
+    public static func preload() {
+        guard let client = currentClient else {
+            log("Alma.preload called before Alma.configure")
+            return
+        }
+        AlmaPreloader.shared.preload(client: client, theme: .system)
     }
 
     /// Optional contact details for the conversation. Call any time before `open`.
     /// Each value is trimmed and cut at 200 characters.
     public static func setUser(name: String? = nil, email: String? = nil, phone: String? = nil) {
         lock.lock()
+        let previous = user?.headerValue
         user = AlmaUser(name: name, email: email, phone: phone)
+        let changed = previous != user?.headerValue
         lock.unlock()
+        // An unchanged user (including "still none") keeps the preloaded page.
+        if changed { AlmaPreloader.discardFromAnyThread() }
     }
 
     /// Logout: forgets the user and the visitor id (the next chat starts as a new visitor).
@@ -53,6 +75,7 @@ public enum Alma {
         user = nil
         lock.unlock()
         identity.reset()
+        AlmaPreloader.discardFromAnyThread()
     }
 
     /// Presents the chat full screen from `presenter`.

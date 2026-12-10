@@ -16,6 +16,14 @@ final class AlmaClient {
         self.userProvider = user
     }
 
+    /// What a page loaded now would be built from. Equal keys mean an equal page.
+    func preloadKey(theme: AlmaTheme = .system) -> AlmaPreloadKey {
+        AlmaPreloadKey(
+            configuration: builder.configuration, visitorId: identity.visitorId,
+            userHeader: userProvider()?.headerValue, theme: theme
+        )
+    }
+
     /// A fresh request with headers. Always load this; never `reload()`.
     func makeRequest(theme: AlmaTheme = .system) -> URLRequest? {
         builder.request(visitorId: identity.visitorId, user: userProvider(), theme: theme)

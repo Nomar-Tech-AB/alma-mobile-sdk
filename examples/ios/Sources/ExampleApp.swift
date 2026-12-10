@@ -12,6 +12,8 @@ struct ExampleApp: App {
             appKey: info["AlmaAppKey"] as? String ?? "",
             baseURL: baseURL
         )
+        // Warm up the chat so it opens instantly.
+        DispatchQueue.main.async { Alma.preload() }
     }
 
     var body: some Scene {

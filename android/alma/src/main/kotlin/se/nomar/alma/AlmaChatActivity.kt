@@ -1,68 +1,80 @@
 package se.nomar.alma
 
-import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
 import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.webkit.RenderProcessGoneDetail
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import se.nomar.alma.internal.AlmaBridge
 import se.nomar.alma.internal.BridgeMessage
+import se.nomar.alma.internal.ChatSession
 import se.nomar.alma.internal.ExternalTarget
+import se.nomar.alma.internal.SkeletonView
 import se.nomar.alma.internal.UrlPolicy
 
 /**
  * Full-screen host for Alma's web chat. Start it with [Alma.open], not directly.
  *
  * Rotation and other configuration changes are handled in place (see the manifest), so the page
- * is never reloaded by them.
+ * is never reloaded by them. If [Alma.preload] has a matching page ready, it is adopted instead
+ * of loading a new one.
  */
 public class AlmaChatActivity : ComponentActivity() {
 
     private lateinit var theme: AlmaTheme
-    private lateinit var policy: UrlPolicy
     private lateinit var root: FrameLayout
-    private lateinit var webView: WebView
-    private lateinit var progress: ProgressBar
+    private lateinit var skeleton: SkeletonView
     private lateinit var errorView: LinearLayout
+    private var session: ChatSession? = null
+    private val webView: WebView? get() = session?.webView
+
+    private val listener = object : ChatSession.Listener {
+        override fun onBridgeMessage(message: BridgeMessage) = handleBridgeMessage(message)
+        override fun onLoadError(reason: String) = showError(reason)
+        override fun onRenderProcessGone() {
+            log("render process gone")
+            recreate()
+        }
+        override fun openExternal(url: String) = this@AlmaChatActivity.openExternal(url)
+        override fun onShowFileChooser(
+            callback: ValueCallback<Array<Uri>>,
+            params: WebChromeClient.FileChooserParams,
+        ): Boolean = showFileChooser(callback, params)
+    }
 
     private val main = Handler(Looper.getMainLooper())
     private val debug: Boolean get() = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
-    private var ready = false
     private var tokenReloads = 0
     private var fileCallback: ValueCallback<Array<Uri>>? = null
 
     private val readyTimeout = Runnable {
-        if (!ready) showError("page did not post ready within ${READY_TIMEOUT_MS} ms")
+        if (session?.ready != true) showError("page did not post ready within ${READY_TIMEOUT_MS} ms")
     }
 
     private val fileChooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -70,46 +82,41 @@ public class AlmaChatActivity : ComponentActivity() {
         fileCallback = null
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        theme = runCatching { AlmaTheme.valueOf(intent.getStringExtra(EXTRA_THEME) ?: "") }
+            .getOrDefault(AlmaTheme.System)
+        val dark = isDark()
+        // Transparent bars with no scrim: the root background shows through, so the bars take the
+        // page colour. The style is explicit because the default follows the device, not [theme].
+        val transparent = Color.TRANSPARENT
+        enableEdgeToEdge(
+            statusBarStyle = if (dark) SystemBarStyle.dark(transparent) else SystemBarStyle.light(transparent, transparent),
+            navigationBarStyle = if (dark) SystemBarStyle.dark(transparent) else SystemBarStyle.light(transparent, transparent),
+        )
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.isNavigationBarContrastEnforced = false // no grey scrim behind 3-button navigation
+        }
         super.onCreate(savedInstanceState)
+        window.setBackgroundDrawable(ColorDrawable(background(dark)))
 
-        val base = Alma.baseUrl
-        if (base == null) {
+        if (Alma.baseUrl == null) {
             // Process was restored without the app calling Alma.configure(...) again.
             finish()
             return
         }
-        policy = UrlPolicy(base)
-        theme = runCatching { AlmaTheme.valueOf(intent.getStringExtra(EXTRA_THEME) ?: "") }
-            .getOrDefault(AlmaTheme.System)
 
         root = FrameLayout(this)
-        webView = WebView(this).apply {
+        skeleton = SkeletonView(this).apply {
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.allowFileAccess = false
-            settings.allowContentAccess = false
-            settings.setSupportMultipleWindows(false)
-            webViewClient = ChatWebViewClient()
-            webChromeClient = ChatChromeClient()
-            addJavascriptInterface(AlmaBridge(::onBridgeMessage), AlmaBridge.NAME)
-        }
-        if (debug) WebView.setWebContentsDebuggingEnabled(true)
-
-        progress = ProgressBar(this).apply {
-            isIndeterminate = true
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+            isClickable = true // swallow touches while the page is not shown
         }
         errorView = buildErrorView()
-
-        root.addView(webView)
-        root.addView(progress)
+        root.addView(skeleton)
         root.addView(errorView)
         setContentView(root)
 
+        // systemBars | ime reports the larger of the two per side, so with the keyboard open the
+        // bottom inset is the keyboard height alone (it already covers the navigation bar): no gap.
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime(),
@@ -121,73 +128,122 @@ public class AlmaChatActivity : ComponentActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (errorView.visibility != android.view.View.VISIBLE && webView.canGoBack()) webView.goBack() else finish()
+                val view = webView
+                if (errorView.visibility != View.VISIBLE && view != null && view.canGoBack()) view.goBack() else finish()
             }
         })
 
-        load()
+        if (debug) WebView.setWebContentsDebuggingEnabled(true)
+        start()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        applyTheme()
+        if (this::root.isInitialized) applyTheme()
     }
 
     override fun onDestroy() {
         main.removeCallbacks(readyTimeout)
         fileCallback?.onReceiveValue(null)
         fileCallback = null
-        if (this::webView.isInitialized) {
-            (webView.parent as? ViewGroup)?.removeView(webView)
-            webView.removeJavascriptInterface(AlmaBridge.NAME)
-            webView.destroy()
-        }
+        session?.destroy()
+        session = null
         super.onDestroy()
     }
 
     // -- Loading ---------------------------------------------------------------------------------
 
-    /** Always `loadUrl(url, headers)`: the headers only exist on that first request, so never `reload()`. */
-    private fun load() {
+    /** Adopts the preloaded page when there is a matching one, otherwise loads a fresh one. */
+    private fun start() {
         val request = Alma.buildRequest(theme)
-        if (request == null) {
+        val app = Alma.applicationContext
+        val base = Alma.baseUrl
+        if (request == null || app == null || base == null) {
             finish()
             return
         }
-        ready = false
-        errorView.visibility = android.view.View.GONE
-        progress.visibility = android.view.View.VISIBLE
-        webView.visibility = android.view.View.VISIBLE
-        webView.loadUrl(request.url, request.headers)
+        val adopted = Alma.takePreloaded(request)
+        val chat = adopted ?: try {
+            ChatSession.create(app, request, UrlPolicy(base), Alma.nowMs())
+        } catch (e: RuntimeException) {
+            // No WebView provider on the device.
+            showError("cannot create WebView: ${e.message}")
+            return
+        }
+        session = chat
+        val view = chat.webView
+        view.alpha = 0f
+        root.addView(view, 0)
+        chat.attach(this, listener)
+        log(if (adopted != null) "adopted preloaded page" else "loading fresh page")
+
+        if (adopted == null) {
+            chat.load(request)
+        }
+        if (chat.ready) {
+            showReady(animate = false)
+        } else {
+            main.postDelayed(readyTimeout, READY_TIMEOUT_MS)
+        }
+    }
+
+    /** Retry and token reload: always with headers, never `reload()`. */
+    private fun reload() {
+        val request = Alma.buildRequest(theme)
+        val chat = session
+        if (request == null || chat == null) {
+            finish()
+            return
+        }
+        errorView.visibility = View.GONE
+        skeleton.alpha = 1f
+        skeleton.visibility = View.VISIBLE
+        chat.webView.alpha = 0f
+        chat.load(request)
         main.removeCallbacks(readyTimeout)
         main.postDelayed(readyTimeout, READY_TIMEOUT_MS)
+    }
+
+    private fun showReady(animate: Boolean) {
+        val view = webView ?: return
+        main.removeCallbacks(readyTimeout)
+        errorView.visibility = View.GONE
+        if (!animate) {
+            view.alpha = 1f
+            skeleton.visibility = View.GONE
+            return
+        }
+        view.animate().alpha(1f).setDuration(FADE_MS).start()
+        skeleton.animate().alpha(0f).setDuration(FADE_MS).withEndAction {
+            skeleton.visibility = View.GONE
+        }.start()
     }
 
     private fun showError(reason: String) {
         if (isFinishing || isDestroyed) return
         log("load failed: $reason")
         main.removeCallbacks(readyTimeout)
-        progress.visibility = android.view.View.GONE
-        errorView.visibility = android.view.View.VISIBLE
+        skeleton.animate().cancel()
+        skeleton.visibility = View.GONE
+        webView?.let { it.animate().cancel(); it.alpha = 0f }
+        errorView.visibility = View.VISIBLE
     }
 
-    // -- Bridge ----------------------------------------------------------------------------------
+    // -- Page callbacks ------------------------------------------------------------------------
 
-    private fun onBridgeMessage(message: BridgeMessage) {
+    private fun handleBridgeMessage(message: BridgeMessage) {
         if (isFinishing || isDestroyed) return
         when (message) {
             BridgeMessage.Ready -> {
-                ready = true
                 tokenReloads = 0
-                main.removeCallbacks(readyTimeout)
-                progress.visibility = android.view.View.GONE
+                showReady(animate = true)
             }
             BridgeMessage.Close -> finish()
             is BridgeMessage.OpenUrl -> openExternal(message.url)
             is BridgeMessage.Error -> {
                 if (message.isTokenExpired) {
                     // Guard against a reload loop if the server keeps answering token_expired.
-                    if (tokenReloads++ < MAX_TOKEN_RELOADS) load() else showError("token_expired persisted")
+                    if (tokenReloads++ < MAX_TOKEN_RELOADS) reload() else showError("token_expired persisted")
                 } else {
                     log("page error: ${message.code}")
                 }
@@ -212,64 +268,41 @@ public class AlmaChatActivity : ComponentActivity() {
         }
     }
 
-    // -- WebView ---------------------------------------------------------------------------------
-
-    private inner class ChatWebViewClient : WebViewClient() {
-        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            val url = request.url.toString()
-            if (policy.isInApp(url)) return false
-            if (request.isForMainFrame) openExternal(url)
-            return true
-        }
-
-        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-            if (request.isForMainFrame) showError("${error.errorCode} ${error.description}")
-        }
-
-        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
-            // 4xx pages carry the localized message and post `error` themselves; only server failures get the native screen.
-            if (request.isForMainFrame && errorResponse.statusCode >= 500) showError("http ${errorResponse.statusCode}")
-        }
-
-        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-            log("render process gone")
-            recreate()
-            return true
-        }
-    }
-
-    private inner class ChatChromeClient : WebChromeClient() {
-        override fun onShowFileChooser(
-            webView: WebView,
-            filePathCallback: ValueCallback<Array<Uri>>,
-            fileChooserParams: FileChooserParams,
-        ): Boolean {
-            fileCallback?.onReceiveValue(null)
-            fileCallback = filePathCallback
-            return try {
-                fileChooser.launch(fileChooserParams.createIntent())
-                true
-            } catch (_: ActivityNotFoundException) {
-                fileCallback = null
-                filePathCallback.onReceiveValue(null)
-                false
-            }
+    private fun showFileChooser(
+        callback: ValueCallback<Array<Uri>>,
+        params: WebChromeClient.FileChooserParams,
+    ): Boolean {
+        fileCallback?.onReceiveValue(null)
+        fileCallback = callback
+        return try {
+            fileChooser.launch(params.createIntent())
+            true
+        } catch (_: ActivityNotFoundException) {
+            fileCallback = null
+            callback.onReceiveValue(null)
+            false
         }
     }
 
     // -- Native chrome ---------------------------------------------------------------------------
 
+    private fun isDark(): Boolean = when (theme) {
+        AlmaTheme.Dark -> true
+        AlmaTheme.Light -> false
+        AlmaTheme.System ->
+            (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    }
+
+    private fun background(dark: Boolean) = if (dark) Color.rgb(0x11, 0x11, 0x11) else Color.WHITE
+
     private fun applyTheme() {
-        val dark = when (theme) {
-            AlmaTheme.Dark -> true
-            AlmaTheme.Light -> false
-            AlmaTheme.System ->
-                (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        }
-        val background = if (dark) Color.rgb(0x11, 0x11, 0x11) else Color.WHITE
+        val dark = isDark()
         val foreground = if (dark) Color.WHITE else Color.BLACK
-        root.setBackgroundColor(background)
+        root.setBackgroundColor(background(dark))
+        errorView.setBackgroundColor(background(dark))
+        skeleton.dark = dark
         for (i in 0 until errorView.childCount) (errorView.getChildAt(i) as? TextView)?.setTextColor(foreground)
+        window.setBackgroundDrawable(ColorDrawable(background(dark)))
         WindowCompat.getInsetsController(window, root).apply {
             isAppearanceLightStatusBars = !dark
             isAppearanceLightNavigationBars = !dark
@@ -288,14 +321,14 @@ public class AlmaChatActivity : ComponentActivity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(pad, pad, pad, pad)
-            visibility = android.view.View.GONE
+            visibility = View.GONE
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             isClickable = true // swallow touches meant for the WebView underneath
             addView(text(R.string.alma_error_title, 18f, true))
             addView(text(R.string.alma_error_message, 14f, false))
             addView(Button(this@AlmaChatActivity).apply {
                 setText(R.string.alma_retry)
-                setOnClickListener { load() }
+                setOnClickListener { reload() }
             })
             addView(Button(this@AlmaChatActivity).apply {
                 setText(R.string.alma_close)
@@ -311,7 +344,8 @@ public class AlmaChatActivity : ComponentActivity() {
     internal companion object {
         const val EXTRA_THEME = "se.nomar.alma.theme"
         private const val TAG = "Alma"
-        private const val READY_TIMEOUT_MS = 10_000L
+        private const val READY_TIMEOUT_MS = 20_000L
+        private const val FADE_MS = 200L
         private const val MAX_TOKEN_RELOADS = 2
     }
 }

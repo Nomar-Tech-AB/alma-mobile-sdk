@@ -247,3 +247,118 @@ final class ClientTests: XCTestCase {
         XCTAssertNil(client.makeRequest()!.value(forHTTPHeaderField: "X-Alma-User"))
     }
 }
+
+final class PreloadSlotTests: XCTestCase {
+    private let t0 = Date(timeIntervalSince1970: 1_000_000)
+
+    private func key(
+        base: String = "https://alma-widget.vercel.app", id: String = "wid_123",
+        visitor: String = "a", user: String? = nil, theme: AlmaTheme = .system
+    ) -> AlmaPreloadKey {
+        AlmaPreloadKey(
+            configuration: AlmaConfiguration(publicId: id, appKey: key_, baseURL: URL(string: base)!),
+            visitorId: visitor, userHeader: user, theme: theme
+        )
+    }
+    private let key_ = "alma_app_mockmockmockmockmockmockmockmock"
+
+    func testTakeReturnsMatchingFreshPageOnce() {
+        var slot = AlmaPreloadSlot<String>()
+        slot.store("page", key: key(), startedAt: t0)
+        XCTAssertEqual(slot.take(key: key(), now: t0.addingTimeInterval(30)), "page")
+        XCTAssertTrue(slot.isEmpty)
+        XCTAssertNil(slot.take(key: key(), now: t0.addingTimeInterval(31)))
+    }
+
+    func testStalePageIsDiscarded() {
+        var slot = AlmaPreloadSlot<String>()
+        slot.store("page", key: key(), startedAt: t0)
+        XCTAssertNil(slot.take(key: key(), now: t0.addingTimeInterval(10 * 60)))
+        XCTAssertTrue(slot.isEmpty)
+    }
+
+    func testJustUnderTenMinutesIsUsed() {
+        var slot = AlmaPreloadSlot<String>()
+        slot.store("page", key: key(), startedAt: t0)
+        XCTAssertEqual(slot.take(key: key(), now: t0.addingTimeInterval(10 * 60 - 1)), "page")
+    }
+
+    func testChangedConfigurationUserVisitorOrThemeDoesNotMatch() {
+        let changed = [
+            key(base: "http://localhost:3003"), key(id: "wid_other"), key(visitor: "b"),
+            key(user: "dXNlcg"), key(theme: .dark)
+        ]
+        for other in changed {
+            var slot = AlmaPreloadSlot<String>()
+            slot.store("page", key: key(), startedAt: t0)
+            XCTAssertNil(slot.take(key: other, now: t0), "\(other)")
+            XCTAssertTrue(slot.isEmpty)
+        }
+    }
+
+    func testFailedPageIsNotUsed() {
+        var slot = AlmaPreloadSlot<String>()
+        slot.store("page", key: key(), startedAt: t0)
+        XCTAssertNil(slot.take(key: key(), now: t0, isUsable: { _ in false }))
+        XCTAssertTrue(slot.isEmpty)
+    }
+
+    func testStoreReturnsReplacedPageAndDiscardEmpties() {
+        var slot = AlmaPreloadSlot<String>()
+        XCTAssertNil(slot.store("one", key: key(), startedAt: t0))
+        XCTAssertEqual(slot.store("two", key: key(), startedAt: t0), "one")
+        XCTAssertEqual(slot.discard(), "two")
+        XCTAssertTrue(slot.isEmpty)
+    }
+
+    func testClientKeyFollowsUserAndVisitor() {
+        let store = MemoryStore()
+        let identity = VisitorIdentity(store: store)
+        var user: AlmaUser?
+        let client = AlmaClient(
+            configuration: AlmaConfiguration(publicId: "wid_123", appKey: key_, baseURL: Alma.defaultBaseURL),
+            identity: identity, user: { user }
+        )
+        let anonymous = client.preloadKey()
+        XCTAssertEqual(anonymous, client.preloadKey())
+        user = AlmaUser(name: "Anna", email: nil, phone: nil)
+        XCTAssertNotEqual(anonymous, client.preloadKey())
+        user = nil
+        identity.reset()
+        XCTAssertNotEqual(anonymous, client.preloadKey())
+    }
+}
+
+#if canImport(UIKit) && canImport(WebKit)
+import UIKit
+import WebKit
+
+final class ChatPageTests: XCTestCase {
+    func testParsesCSSColors() {
+        func rgb(_ css: String) -> [CGFloat]? {
+            guard let color = AlmaChatViewController.parseCSSColor(css) else { return nil }
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            color.getRed(&r, green: &g, blue: &b, alpha: &a)
+            return [r, g, b].map { ($0 * 255).rounded() }
+        }
+        XCTAssertEqual(rgb("rgb(255, 255, 255)"), [255, 255, 255])
+        XCTAssertEqual(rgb("rgba(10, 10, 10, 1)"), [10, 10, 10])
+        XCTAssertEqual(rgb("color(srgb 1 0 0.5)"), [255, 0, 128])
+        XCTAssertNil(rgb("rgba(0, 0, 0, 0)"))
+        XCTAssertNil(rgb("transparent"))
+    }
+
+    @MainActor
+    func testAccessoryBarRemovalIsSafeAndRepeatable() {
+        let webView = WKWebView(frame: .zero)
+        // On current iOS the private content view exists right after creation.
+        let first = AlmaInputAccessory.removeBar(from: webView)
+        XCTAssertTrue(first)
+        XCTAssertEqual(AlmaInputAccessory.removeBar(from: webView), first)
+        if first {
+            let content = webView.scrollView.subviews.first { NSStringFromClass(type(of: $0)).hasPrefix("AlmaNoAccessory_") }
+            XCTAssertNil(content?.inputAccessoryView)
+        }
+    }
+}
+#endif
