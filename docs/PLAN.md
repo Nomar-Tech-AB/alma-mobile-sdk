@@ -1,6 +1,6 @@
 # Plan — Alma Mobile SDK
 
-Status: v0.1.0 built 2026-12-10. iOS and Android SDKs on `main` here (tested against the mock); server side on branch `mobile-sdk` in `alma`, not merged, migration not applied. Open items in the vault note `Projekt — Alma Mobile SDK`.
+Status: v0.1.0 live 2026-12-10. Server side merged in `alma` (`6e056cd`) and deployed; real conversations from both example apps answered in production. Open items in the vault note `Projekt — Alma Mobile SDK`.
 
 ## Goal
 
