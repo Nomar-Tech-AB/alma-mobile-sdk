@@ -73,6 +73,9 @@ final class AlmaChatViewController: UIViewController {
         configuration.userContentController.add(
             WeakScriptMessageHandler(self), name: AlmaBridgeMessage.handlerName
         )
+        #if DEBUG
+        installDebugConsole(on: configuration)
+        #endif
 
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.translatesAutoresizingMaskIntoConstraints = false
@@ -232,6 +235,39 @@ final class AlmaChatViewController: UIViewController {
         Locale.preferredLanguages.first?.hasPrefix("sv") == true ? sv : en
     }
 }
+
+// MARK: - Debug console
+
+#if DEBUG
+/// Debug builds only: page errors and console errors go to the app's log as `[Alma] page …`.
+private final class DebugConsoleHandler: NSObject, WKScriptMessageHandler {
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        Alma.log("page \(message.body)")
+    }
+}
+
+extension AlmaChatViewController {
+    fileprivate func installDebugConsole(on configuration: WKWebViewConfiguration) {
+        let source = """
+        (function () {
+          var post = function (kind, text) {
+            try { window.webkit.messageHandlers.almaDebug.postMessage(kind + ": " + String(text).slice(0, 500)); } catch (e) {}
+          };
+          window.addEventListener("error", function (e) {
+            post("error", (e.message || "") + " @ " + (e.filename || (e.target && (e.target.src || e.target.href)) || "") + ":" + (e.lineno || ""));
+          }, true);
+          window.addEventListener("unhandledrejection", function (e) { post("rejection", e.reason && (e.reason.stack || e.reason)); });
+          var original = console.error;
+          console.error = function () { post("console.error", Array.prototype.join.call(arguments, " ")); return original.apply(console, arguments); };
+        })();
+        """
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
+        configuration.userContentController.add(DebugConsoleHandler(), name: "almaDebug")
+    }
+}
+#endif
 
 // MARK: - Script messages
 
