@@ -53,8 +53,9 @@ App → page: nothing in v1.
 
 ## The page
 
-- Full screen, panel always open, no launcher, a close button (top right, where
-  minimise sits in the web widget) that posts `close`.
+- Full screen, opens straight into the chat, no launcher. The header has a close
+  button (top right) that posts `close`, and a back arrow to the widget's home
+  view (earlier conversations, integrations), always shown.
 - Respects `env(safe-area-inset-*)`; `viewport-fit=cover`.
 - `theme` picks light/dark; `system` follows `prefers-color-scheme`.
 - File and image upload uses a normal `<input type="file">`; the SDKs must support it.
@@ -64,6 +65,7 @@ App → page: nothing in v1.
 
 ```
 configure(publicId, appKey, baseUrl?)   // once, at app start
+preload()                               // optional, after configure: load the page off screen
 setUser(name?, email?, phone?)          // optional, any time before open
 clearUser()                             // logout: forget user and visitor id
 open(from)                              // present full screen
@@ -82,3 +84,15 @@ open(from)                              // present full screen
 - Contact from `X-Alma-User` is written to `conversations.collected` on the first message.
 - SDKs cap `token_expired` reloads (iOS one per 5 s, Android 2 then error screen).
 - Open: Android has `open(..., theme)`, iOS does not.
+
+## Native polish (2026-12-10, v0.2.0)
+
+- `preload()` (Android: `preload(context)`) loads the page in an off-screen web view.
+  `open` adopts it when configuration, visitor, user and theme match, it started under
+  10 minutes ago and it has not failed; otherwise it loads fresh. `configure` and
+  `clearUser` discard it, `setUser` only when the user changed; memory pressure too.
+- A native skeleton (avatar, two lines, input pill) shows until `ready`, then cross-fades.
+- Ready timeout is 20 s on both platforms (was 10 s).
+- iOS removes WKWebView's form accessory bar (up/down/✓ above the keyboard).
+- Page, app mode: with the keyboard up the composer drops its bottom safe-area padding;
+  inputs are 16 px; no tap highlight or callouts on chrome.
