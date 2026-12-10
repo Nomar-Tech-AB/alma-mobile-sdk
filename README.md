@@ -73,7 +73,7 @@ val openAlma = rememberAlmaChat(); Button(onClick = openAlma) { Text("Support") 
 Alma.clearUser()
 ```
 
-More detail: [android/README.md](android/README.md).
+More detail: [android/README.md](android/README.md). Integration guide in Swedish: [docs/INTEGRATION.sv.md](docs/INTEGRATION.sv.md).
 
 ## About the app key
 
