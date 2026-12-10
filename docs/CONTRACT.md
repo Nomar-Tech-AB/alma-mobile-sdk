@@ -68,3 +68,17 @@ setUser(name?, email?, phone?)          // optional, any time before open
 clearUser()                             // logout: forget user and visitor id
 open(from)                              // present full screen
 ```
+
+## Decided while building (2026-12-10)
+
+- Missing or malformed `X-Alma-Visitor` → `app_key_invalid`. Database down → `network`.
+- Bad `X-Alma-User` never fails: bad fields are dropped. Limits: 200 characters
+  (iOS counts UTF-16 units, Android code points; align before v1).
+- Error pages post `ready` after `error`, so the native spinner never hides the message.
+- Chat API errors map to the four codes (`invalid_token` → `token_expired`, closed or
+  unpublished widget → `widget_unavailable`, the rest → `network`).
+- Revoking a key stops new sessions at once; an open chat lasts until its token ends (≤ 12 h).
+- `conversations.channel` stays `webchat`; `origin.channel = "app"`, `platform`, `sdk`.
+- Contact from `X-Alma-User` is written to `conversations.collected` on the first message.
+- SDKs cap `token_expired` reloads (iOS one per 5 s, Android 2 then error screen).
+- Open: Android has `open(..., theme)`, iOS does not.
